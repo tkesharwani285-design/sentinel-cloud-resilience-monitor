@@ -47,6 +47,16 @@ def work():
     time.sleep(max(0, BASE + random.gauss(0, BASE * 0.2) + spike) / 1000)
     return reply({"provider": NAME, "ok": True})
 
-if __name__ == "__main__":
-    threading.Thread(target=poll, daemon=True).start()
+_poller_started = False
+
+def start_poller():
+    """Load the flags once, then keep refreshing them in a background thread (once per process)."""
+    global _poller_started
+    if not _poller_started:
+        _poller_started = True
+        refresh()
+        threading.Thread(target=poll, daemon=True).start()
+
+if __name__ == "__main__":   # development server; production uses gunicorn (see gunicorn.conf.py)
+    start_poller()
     app.run(host="0.0.0.0", port=PORT, threaded=True)

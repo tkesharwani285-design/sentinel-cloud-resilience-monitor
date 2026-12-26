@@ -72,4 +72,18 @@ def test_stale_kill_is_cleared_when_redis_returns_without_it(monkeypatch):
     live_redis(monkeypatch)          # Redis is back and the kill flag is gone
     p.refresh()
     assert p.last == (False, 0)
-    
+def test_start_poller_starts_one_thread_only(monkeypatch):
+    started = []
+
+    class FakeThread:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            started.append(1)
+    monkeypatch.setattr(p.threading, "Thread", FakeThread)
+    monkeypatch.setattr(p, "_poller_started", False)
+    monkeypatch.setattr(p, "r", DeadRedis())
+    p.start_poller()
+    p.start_poller()
+    assert started == [1] 

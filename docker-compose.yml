@@ -5,12 +5,12 @@ services:
     volumes: [redisdata:/data]
   provider_a:
     build: ./services
-    command: python provider.py
+    command: gunicorn -c gunicorn.conf.py provider:app
     environment: { NAME: a, PORT: "5001", BASE_MS: "35" }
     depends_on: [redis]
   provider_b:
     build: ./services
-    command: python provider.py
+    command: gunicorn -c gunicorn.conf.py provider:app
     environment: { NAME: b, PORT: "5002", BASE_MS: "70" }
     depends_on: [redis]
   sentinel:

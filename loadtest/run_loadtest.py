@@ -1,4 +1,4 @@
-#!/usr/bin/env "achieved_rps": round(len(results) / max(duration, max((r[0] + r[3] / 1000 for r in results), default=duration)), 1),ython3
+#!/usr/bin/env python3
 """Load test for Sentinel: steady traffic through Nginx while the primary provider is killed and restarted.
 
 Run from the project root with the stack up and the dashboard in Simulation mode:
