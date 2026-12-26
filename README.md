@@ -21,6 +21,7 @@ _Dashboard after 20 scripted kill-switch tests. The red history bars and Nimbus'
 - **CSV export** of the event log, 24h history and request trace
 - **Redis-outage resilience:** providers keep serving traffic and keep the last known kill flag when Redis is down
 - **Recreated containers are picked up automatically:** Nginx re-resolves provider names every 2 s
+- **Load test script** that kills the primary provider under steady traffic ([results](#load-testing))
 - **Automated tests** and GitHub Actions CI
 - **State-sync panel** showing a provider catching up after recovery (simulated, see below)
 
@@ -39,13 +40,13 @@ flowchart LR
   D[React dashboard] -->|/api| S
 ```
 
-| Service                    | Technology     | Role                                                                                                                                                                                                           |
-| -------------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `provider_a`, `provider_b` | Python (Flask) | Mock cloud providers (about 35 ms and 70 ms base latency)                                                                                                                                                      |
-| `gateway`                  | Nginx          | Load balancer: sends traffic to A and retries on B when A errors, times out or is killed. Provider names are re-resolved every 2 s, so recreated containers are found automatically. Also serves the dashboard |
-| `sentinel`                 | Python (Flask) | Health checks every second, failover tracking, history, alerts, control API                                                                                                                                    |
-| `redis`                    | Redis 7        | Kill flags, counters, history and event log (saved to a Docker volume)                                                                                                                                         |
-| Dashboard                  | React          | Live view and control buttons                                                                                                                                                                                  |
+| Service                    | Technology               | Role                                                                                                                                                                                                           |
+| -------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider_a`, `provider_b` | Python (Flask, gunicorn) | Mock cloud providers (about 35 ms and 70 ms base latency)                                                                                                                                                      |
+| `gateway`                  | Nginx                    | Load balancer: sends traffic to A and retries on B when A errors, times out or is killed. Provider names are re-resolved every 2 s, so recreated containers are found automatically. Also serves the dashboard |
+| `sentinel`                 | Python (Flask)           | Health checks every second, failover tracking, history, alerts, control API                                                                                                                                    |
+| `redis`                    | Redis 7                  | Kill flags, counters, history and event log (saved to a Docker volume)                                                                                                                                         |
+| Dashboard                  | React                    | Live view and control buttons                                                                                                                                                                                  |
 
 ## Run it
 
@@ -100,7 +101,7 @@ When you press **Kill**:
 
 ## Measured results
 
-Simulation mode, scripted kill-switch tests (kill the primary, wait 6 s, restart it, wait 10 s), 20 runs after resetting metrics:
+Simulation mode, scripted kill-switch tests (kill the primary, wait 6 s, restart it, wait 10 s), 20 runs after resetting metrics. These runs, the request trace and the resilience tests below were done while the providers still used the Flask development server:
 
 | Metric                                   | Average over 20 runs                                                |
 | ---------------------------------------- | ------------------------------------------------------------------- |
@@ -164,10 +165,49 @@ The cause was that each provider read Redis on every request with no timeout. Pr
 
 The cause was that Nginx looked up the provider addresses once, at startup. The gateway now resolves the provider names at request time through Docker's DNS and caches them for 2 s.
 
+## Load testing
+
+`loadtest/run_loadtest.py` sends steady traffic through Nginx for 60 s per rate. Latency is measured from each request's scheduled send time, so a slow server cannot hide its delay. The mock providers run under gunicorn (4 workers x 32 threads).
+
+These are single runs on one Windows laptop that also hosts Docker and the load generator, so the numbers are machine-specific.
+
+**Provider A killed for 8 s every 20 s**
+
+| Target req/s | Achieved | Requests | Success | p50   | p95    | p99    | Max    |
+| ------------ | -------- | -------- | ------- | ----- | ------ | ------ | ------ |
+| 50           | 50.0     | 3,000    | 100%    | 49 ms | 96 ms  | 108 ms | 198 ms |
+| 100          | 99.9     | 6,000    | 100%    | 48 ms | 95 ms  | 106 ms | 125 ms |
+| 200          | 199.9    | 12,000   | 100%    | 48 ms | 95 ms  | 105 ms | 132 ms |
+| 400          | 399.7    | 24,000   | 100%    | 54 ms | 350 ms | 519 ms | 787 ms |
+
+Each of these runs recorded the expected 6 Sentinel routing changes (3 failovers and 3 failbacks), and about 40% of requests were served by the backup.
+
+**No kills**
+
+| Target req/s | Achieved | Requests | Success | p50   | p95    | p99      | Max      |
+| ------------ | -------- | -------- | ------- | ----- | ------ | -------- | -------- |
+| 400          | 383.7    | 24,000   | 100%    | 44 ms | 440 ms | 2,713 ms | 2,991 ms |
+| 600          | 599.1    | 36,000   | 100%    | 80 ms | 210 ms | 431 ms   | 930 ms   |
+
+No routing changes happened without kills. The slow tail in the 400 req/s run, worse than at 600, is not yet explained. Tails also vary between runs: another 200 req/s run with kills had a p99 of 523 ms, with every request over 1 s in the first 3 s, before the first kill.
+
+### What load testing changed
+
+- **Development server to gunicorn.** The single-process Flask server could not keep up with 400 req/s, and `docker stats` pointed to the provider as the bottleneck.
+- **8 to 32 threads per worker.** With 8 threads, p99 at 200 req/s with kills was about 2 s, and one run had 4 failed requests (Nginx timed out waiting for Provider B). With 32 threads the slow requests during outages disappeared in the runs above. The thread limit is the likely cause.
+
+```
+python loadtest/run_loadtest.py --rates 50,100,200,400
+python loadtest/run_loadtest.py --rates 400,600 --kill-every 0
+```
+
+Run these from the project root with the stack up and the dashboard in Simulation mode. `python loadtest/analyse_loadtest.py loadtest/results/loadtest_200rps.csv` shows when the slow requests happened.
+
 ## Known limitations
 
-- **Redis is a single instance.** While it is down, the dashboard and Sentinel API return errors (HTTP 500), history stops recording, and pressing Kill has no effect because the button also goes through Redis.
+- **Redis is a single instance.** While it is down, the dashboard and Sentinel API return errors (HTTP 500), history stops recording, and pressing Kill has no effect because the button also goes through Redis. A damaged append-only file once stopped Redis from starting until it was repaired with `redis-check-aof`.
 - **Nginx is a single instance.**
+- **There is no third provider.** If Provider B does not answer within 2 s during a retry, the request fails.
 - **Nginx tries Provider A first on every request.** It does not remember that A is down. A killed or stopped A fails instantly, but an unreachable A costs up to 1 s (the connect timeout) per request before the retry on B.
 - **State sync is simulated.** It is a counter that shows a provider catching up after recovery, not real database replication.
 - **Tracing covers Sentinel's own test traffic only.** It is about 3 requests per second in Simulation mode, so it is not a load test, and Live mode sends no requests through Nginx.
@@ -175,7 +215,13 @@ The cause was that Nginx looked up the provider addresses once, at startup. The 
 
 ## Tests and CI
 
-Twenty-three pytest tests run on every push with GitHub Actions. Seventeen (`tests/test_sentinel.py`) cover the Sentinel monitor: failover and failback, total outage, failover timing, state sync, history maths, status API, CSV export, recovery-time measurement, the restart and reset endpoints, request classification, the switchover epoch and mid-switch request tracking. Six (`tests/test_provider.py`) cover the Redis-outage behaviour: flags are cached, requests are served in under 0.5 s with Redis down, a killed provider stays killed, and a stale kill is cleared when Redis returns. They use a fake Redis, so they check logic but do not kill a real container behind Nginx.
+Twenty-eight pytest tests run on every push with GitHub Actions, which also checks the Compose file.
+
+- `tests/test_sentinel.py` (17): failover and failback, total outage, failover timing, state sync, history maths, status API, CSV export, recovery-time measurement, the restart and reset endpoints, request classification, the switchover epoch and mid-switch request tracking.
+- `tests/test_provider.py` (7): the Redis-outage behaviour (flags are cached, requests are served in under 0.5 s with Redis down, a killed provider stays killed, a stale kill is cleared when Redis returns) and that only one flag-polling thread starts.
+- `tests/test_loadtest.py` (4): the load test's percentile, outage-window, failure-splitting and achieved-rate calculations.
+
+They use a fake Redis, so they check logic but do not kill a real container behind Nginx.
 
 Run locally:
 
@@ -193,14 +239,19 @@ pytest -q
 ├── services/
 │   ├── provider.py           # mock cloud provider
 │   ├── sentinel.py           # monitor and API
+│   ├── gunicorn.conf.py      # provider server settings
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── dashboard/index.html      # React dashboard
+├── loadtest/
+│   ├── run_loadtest.py       # steady traffic while Provider A is killed
+│   └── analyse_loadtest.py   # when the slow requests happened
 ├── tests/
 │   ├── test_sentinel.py      # routing, history and API tests
-│   └── test_provider.py      # Redis-outage behaviour tests
+│   ├── test_provider.py      # Redis-outage behaviour tests
+│   └── test_loadtest.py      # load test calculations
 ├── .github/workflows/ci.yml
-├── docs/dashboard.png
+├── docs/                     # screenshots
 ├── .env.example
 └── LICENSE
 ```
@@ -215,7 +266,8 @@ pytest -q
 ## Roadmap
 
 - End-to-end failover test through Nginx
-- Load test during kills at much higher request rates
+- Explain the slow tail in the 400 req/s no-kill load test
+- Keep the status API working when Redis is down
 - Prometheus and Grafana metrics
 - Real Redis replication instead of simulated sync
 - Circuit breaker with gradual traffic return
@@ -227,4 +279,4 @@ MIT
 ## Author
 
 Tanish Kesharwani
-[LinkedIn](https://linkedin.com/in/tanish-kesharwani) · [GitHub](https://github.com/tkesharwani285-design)
+[LinkedIn](https://linkedin.com/in/tanish-kesharwani-61868237b) · [GitHub](https://github.com/tkesharwani285-design)
