@@ -101,7 +101,7 @@ When you press **Kill**:
 
 ## Measured results
 
-Simulation mode, scripted kill-switch tests (kill the primary, wait 6 s, restart it, wait 10 s), 20 runs after resetting metrics. These runs, the request trace and the resilience tests below were done while the providers still used the Flask development server:
+Simulation mode, scripted kill-switch tests (kill the primary, wait 6 s, restart it, wait 10 s), 20 runs after resetting metrics. The Redis-outage test has since been re-run twice on gunicorn (Redis stopped, Provider A killed): 10 of 10 requests returned 200 from Provider B in 0.09 to 0.26 s. The runs below and the request trace were done while the providers still used the Flask development server, as were the other resilience tests:
 
 | Metric                                   | Average over 20 runs                                                |
 | ---------------------------------------- | ------------------------------------------------------------------- |
