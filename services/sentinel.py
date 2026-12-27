@@ -38,6 +38,10 @@ def probe(url):
     return {k: round(v) if isinstance(v, float) else v for k, v in d.items()}
 app = Flask(__name__)
 
+@app.errorhandler(redis.RedisError)
+def redis_unavailable(e):
+    return jsonify(error="redis unavailable"), 503
+
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK_URL", "")
 ICON = {"bad": "\U0001F534", "warn": "\U0001F7E0", "ok": "\U0001F7E2"}
 
