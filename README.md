@@ -189,7 +189,7 @@ Each of these runs recorded the expected 6 Sentinel routing changes (3 failovers
 | 400          | 383.7    | 24,000   | 100%    | 44 ms | 440 ms | 2,713 ms | 2,991 ms |
 | 600          | 599.1    | 36,000   | 100%    | 80 ms | 210 ms | 431 ms   | 930 ms   |
 
-No routing changes happened without kills. The slow tail in the 400 req/s run, worse than at 600, is not yet explained. Tails also vary between runs: another 200 req/s run with kills had a p99 of 523 ms, with every request over 1 s in the first 3 s, before the first kill.
+No routing changes happened without kills. The 400 req/s test was then repeated three times: p99 was 2,697 ms, 3,758 ms and 170 ms, with 1,944, 2,213 and 0 requests over 1 s, and all 72,000 requests succeeded. Where slow requests appeared, they came in bursts at different times. The cause is not yet known. Tails also vary between runs: another 200 req/s run with kills had a p99 of 523 ms, with every request over 1 s in the first 3 s, before the first kill.
 
 ### What load testing changed
 
@@ -205,7 +205,7 @@ Run these from the project root with the stack up and the dashboard in Simulatio
 
 ## Known limitations
 
-- **Redis is a single instance.** While it is down, the dashboard and Sentinel API return errors (HTTP 500), history stops recording, and pressing Kill has no effect because the button also goes through Redis. A damaged append-only file once stopped Redis from starting until it was repaired with `redis-check-aof`.
+- **Redis is a single instance.** While it is down, the dashboard and Sentinel API return errors (HTTP 503 from the API), history stops recording, and pressing Kill has no effect because the button also goes through Redis. A damaged append-only file once stopped Redis from starting until it was repaired with `redis-check-aof`.
 - **Nginx is a single instance.**
 - **There is no third provider.** If Provider B does not answer within 2 s during a retry, the request fails.
 - **Nginx tries Provider A first on every request.** It does not remember that A is down. A killed or stopped A fails instantly, but an unreachable A costs up to 1 s (the connect timeout) per request before the retry on B.
