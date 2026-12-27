@@ -10,3 +10,11 @@ jobs:
       - run: pip install -r services/requirements.txt fakeredis pytest
       - run: pytest -q
       - run: docker compose config -q
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+      - run: python3 tests/e2e_failover.py
+      - if: failure()
+        run: docker compose logs --tail 50

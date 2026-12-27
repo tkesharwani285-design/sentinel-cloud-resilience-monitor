@@ -236,8 +236,19 @@ def loop():
             pass
         time.sleep(1)
 
+LAST = {}   # last good status, served while Redis is down
+
 @app.route("/api/status")
 def status():
+    try:
+        LAST["body"], LAST["t"] = read_status(), time.time()
+    except redis.RedisError:
+        if not LAST:
+            raise
+        return jsonify(LAST["body"] | {"stale_seconds": round(time.time() - LAST["t"])})
+    return jsonify(LAST["body"])
+
+def read_status():
     seq, out = int(R.get("seq") or 0), {}
     for k, p in P.items():
         s, checks = R.hgetall(f"s:{k}"), int(R.get(f"checks:{k}") or 0)
@@ -251,7 +262,7 @@ def status():
                   "sync": "stale" if not up else "syncing" if lag > 0 else "in sync",
                   "hist": [int(v) for v in reversed(R.lrange(f"hist:{k}", 0, 59))]}
     req, fail = int(R.get("req") or 0), int(R.get("fail") or 0)
-    return jsonify({"mode": mode(), "active": R.get("active") or "a", "providers": out, "seq": seq,
+    return ({"mode": mode(), "active": R.get("active") or "a", "providers": out, "seq": seq,
                     "metrics": {x: stat(x) for x in ("failover_ms", "mttd", "mttr")},
                     "req": req, "fail": fail, "failovers": int(R.get("failovers") or 0),
                     "success": round(100 * (req - fail) / req, 2) if req else 100,

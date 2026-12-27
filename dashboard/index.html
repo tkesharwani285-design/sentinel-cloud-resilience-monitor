@@ -126,7 +126,7 @@ function Metrics({m}){
 
 function History(){
   const [r,setR]=useState("1h"),[h,setH]=useState(null);
-  useEffect(()=>{const go=()=>fetch("/api/history?range="+r).then(x=>x.json()).then(setH).catch(()=>{});go();const t=setInterval(go,5000);return()=>clearInterval(t)},[r]);
+  useEffect(()=>{const go=()=>fetch("/api/history?range="+r).then(x=>x.ok?x.json():Promise.reject()).then(setH).catch(()=>{});go();const t=setInterval(go,5000);return()=>clearInterval(t)},[r]);
   const col=u=>u>=99.9?"#3ddba4":u>=95?"#ffc552":"#ff4d5e";
   const maxL=h?Math.max(100,...["a","b"].flatMap(k=>h[k].map(p=>p.latency||0))):100;
   const pts=k=>{const d=h[k].filter(p=>p.latency!=null);return d.map((p,i)=>(d.length<2?0:i*600/(d.length-1))+","+(112-(p.latency/maxL)*104)).join(" ")};
@@ -144,7 +144,7 @@ function History(){
 
 function Trace(){
   const [d,setD]=useState(null);
-  useEffect(()=>{const go=()=>fetch("/api/trace").then(x=>x.json()).then(setD).catch(()=>{});go();const t=setInterval(go,2000);return()=>clearInterval(t)},[]);
+  useEffect(()=>{const go=()=>fetch("/api/trace").then(x=>x.ok?x.json():Promise.reject()).then(setD).catch(()=>{});go();const t=setInterval(go,2000);return()=>clearInterval(t)},[]);
   const col={normal:"#3ddba4",rescued:"#ffc552",backup:"#ff7aa8",failed:"#ff4d5e"};
   const label={normal:"Served by primary",rescued:"Rescued by Nginx retry",backup:"Served by backup",failed:"Failed"};
   if(!d) return null;
@@ -159,11 +159,11 @@ function Trace(){
 
 function App(){
   const [s,setS]=useState(null),[err,setErr]=useState(false);
-  useEffect(()=>{const t=setInterval(()=>fetch("/api/status").then(r=>r.json()).then(d=>{setS(d);setErr(false)}).catch(()=>setErr(true)),1000);return()=>clearInterval(t)},[]);
+  useEffect(()=>{const t=setInterval(()=>fetch("/api/status").then(r=>r.ok?r.json():Promise.reject()).then(d=>{setS(d);setErr(false)}).catch(()=>setErr(true)),1000);return()=>clearInterval(t)},[]);
   useEffect(()=>{document.body.classList.toggle("alert",!!s&&s.active!=="a")},[s&&s.active]);
   if(!s) return <div className="wrap"><h1>Sentinel</h1><p className="empty">{err?"Can't reach the Sentinel API. Start the stack with docker compose up --build, then open http://localhost:8080.":"Connecting to Sentinel…"}</p></div>;
   const {a,b}=s.providers, total=a.served+b.served||1;
-  const state=s.active==="none"?["bad","Total outage. Both providers are down."]:
+  const state=s.stale_seconds!=null?["bad","Redis is unavailable. Showing the last known state from "+s.stale_seconds+" s ago."]:s.active==="none"?["bad","Total outage. Both providers are down."]:
     s.active==="a"?(a.spike?["warn",a.label+" is degraded. Traffic is still routed to it."]:["","All systems operational. "+a.label+" is serving traffic."]):
     ["warn","Failover active. "+b.label+" is serving traffic."];
   return <div className="wrap">
