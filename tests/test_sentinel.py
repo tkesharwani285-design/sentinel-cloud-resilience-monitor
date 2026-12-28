@@ -141,3 +141,12 @@ def test_failed_request_overlapping_a_switch_is_counted(monkeypatch):
     summary = s.trace_summary()
     assert summary["counts"]["failed"] == 1
     assert summary["mid_switch"] == 1 and summary["mid_switch_failed"] == 1
+
+
+def test_metrics_endpoint():
+    s.R.hset("s:a", mapping={"up": 1, "lat": 40})
+    s.R.hset("s:b", mapping={"up": 0, "lat": -1})
+    text = s.app.test_client().get("/metrics").get_data(as_text=True)
+    assert 'sentinel_provider_up{provider="a"} 1' in text
+    assert 'sentinel_health_check_latency_ms{provider="b"}' not in text
+    assert "sentinel_redis_up 1" in text

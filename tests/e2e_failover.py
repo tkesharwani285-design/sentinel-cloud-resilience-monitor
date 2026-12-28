@@ -3,7 +3,7 @@
 Run from the project root after `docker compose up -d`:  python tests/e2e_failover.py
 It kills provider A and stops Redis for a few seconds, then restores both.
 """
-import json, subprocess, sys, time, urllib.request
+import json, subprocess, sys, time, urllib.parse, urllib.request
 
 BASE = "http://localhost:8080"
 
@@ -52,6 +52,20 @@ def healthy():
     return bool(s) and s["providers"]["a"]["up"] and s["providers"]["b"]["up"] and s["active"] == "a"
 
 
+def get_json(url):
+    try:
+        with urllib.request.urlopen(url, timeout=5) as r:
+            return json.loads(r.read())
+    except (OSError, ValueError):
+        return None
+
+
+def prom_value(query):
+    d = get_json("http://localhost:9090/api/v1/query?query=" + urllib.parse.quote(query))
+    result = d["data"]["result"] if d else []
+    return result[0]["value"][1] if result else None
+
+
 def compose(*args):
     subprocess.run(["docker", "compose", *args], check=True)
 
@@ -59,12 +73,15 @@ def compose(*args):
 wait_for("stack is up and both providers are healthy", healthy, 90)
 if status()["mode"] != "sim":
     sys.exit("FAIL switch the dashboard to Simulation mode first")
+wait_for("Prometheus is scraping Sentinel", lambda: prom_value('sentinel_provider_up{provider="a"}') == "1", 90)
+wait_for("Grafana has the dashboard", lambda: get_json("http://localhost:3000/api/dashboards/uid/sentinel") is not None, 90)
 try:
     work("a", "before the kill")
     call("/api/kill/a", "POST")
     time.sleep(1)                      # providers poll the kill flag every 0.2 s
     work("b", "right after the kill")
     wait_for("Sentinel routes to B", lambda: active("b"))
+    wait_for("Prometheus shows A down", lambda: prom_value('sentinel_provider_up{provider="a"}') == "0")
 
     compose("stop", "redis")
     try:

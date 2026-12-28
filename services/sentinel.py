@@ -319,6 +319,29 @@ def set_mode(m):
 def reset():
     m = mode(); R.flushdb(); R.set("mode", m); event("info", "Metrics reset"); return jsonify(ok=True)
 
+@app.route("/metrics")
+def metrics():
+    """Prometheus text format. Only reachable inside the Docker network."""
+    lines = []
+    def add(name, kind, values):
+        lines.append(f"# TYPE {name} {kind}")
+        lines.extend(f"{name}{label} {value}" for label, value in values)
+    try:
+        state = {k: R.hgetall(f"s:{k}") for k in P}
+        label = {k: f'{{provider="{k}"}}' for k in P}
+        add("sentinel_provider_up", "gauge", [(label[k], state[k].get("up", "0")) for k in P])
+        add("sentinel_health_check_latency_ms", "gauge",
+            [(label[k], state[k]["lat"]) for k in P if state[k].get("up") == "1"])
+        add("sentinel_served_total", "counter", [(label[k], R.get(f"served:{k}") or 0) for k in P])
+        add("sentinel_requests_failed_total", "counter", [("", R.get("fail") or 0)])
+        add("sentinel_routing_changes_total", "counter", [("", R.get("failovers") or 0)])
+        redis_up = 1
+    except redis.RedisError:
+        lines.clear()
+        redis_up = 0
+    add("sentinel_redis_up", "gauge", [("", redis_up)])
+    return Response("\n".join(lines) + "\n", mimetype="text/plain")
+
 if __name__ == "__main__":
     threading.Thread(target=loop, daemon=True).start()
     threading.Thread(target=traffic_loop, daemon=True).start()

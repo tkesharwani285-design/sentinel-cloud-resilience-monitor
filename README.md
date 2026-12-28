@@ -203,9 +203,15 @@ python loadtest/run_loadtest.py --rates 400,600 --kill-every 0
 
 Run these from the project root with the stack up and the dashboard in Simulation mode. `python loadtest/analyse_loadtest.py loadtest/results/loadtest_200rps.csv` shows when the slow requests happened.
 
+## Monitoring
+
+`docker compose up -d` also starts Prometheus (http://localhost:9090) and Grafana (http://localhost:3000, dashboard "Sentinel"). Sentinel exposes its metrics at `/metrics` inside the Docker network. Both ports are bound to localhost only, and Grafana allows anonymous read access.
+
+The request metrics cover Sentinel's own test traffic (about 3 requests per second), not load-test traffic.
+
 ## Known limitations
 
-- **Redis is a single instance.** While it is down, the dashboard and Sentinel API return errors (HTTP 503 from the API), history stops recording, and pressing Kill has no effect because the button also goes through Redis. A damaged append-only file once stopped Redis from starting until it was repaired with `redis-check-aof`.
+- **Redis is a single instance.** While it is down, the dashboard shows the last known state marked as stale, other API calls return HTTP 503, history stops recording, and pressing Kill has no effect because the button also goes through Redis. A damaged append-only file once stopped Redis from starting until it was repaired with `redis-check-aof`.
 - **Nginx is a single instance.**
 - **There is no third provider.** If Provider B does not answer within 2 s during a retry, the request fails.
 - **Nginx tries Provider A first on every request.** It does not remember that A is down. A killed or stopped A fails instantly, but an unreachable A costs up to 1 s (the connect timeout) per request before the retry on B.
@@ -215,13 +221,13 @@ Run these from the project root with the stack up and the dashboard in Simulatio
 
 ## Tests and CI
 
-Twenty-eight pytest tests run on every push with GitHub Actions, which also checks the Compose file.
+Twenty-nine pytest tests run on every push with GitHub Actions, which also checks the Compose file.
 
-- `tests/test_sentinel.py` (17): failover and failback, total outage, failover timing, state sync, history maths, status API, CSV export, recovery-time measurement, the restart and reset endpoints, request classification, the switchover epoch and mid-switch request tracking.
+- `tests/test_sentinel.py` (18): metrics output, failover and failback, total outage, failover timing, state sync, history maths, status API, CSV export, recovery-time measurement, the restart and reset endpoints, request classification, the switchover epoch and mid-switch request tracking.
 - `tests/test_provider.py` (7): the Redis-outage behaviour (flags are cached, requests are served in under 0.5 s with Redis down, a killed provider stays killed, a stale kill is cleared when Redis returns) and that only one flag-polling thread starts.
 - `tests/test_loadtest.py` (4): the load test's percentile, outage-window, failure-splitting and achieved-rate calculations.
 
-They use a fake Redis, so they check logic but do not kill a real container behind Nginx.
+They use a fake Redis, so they check logic only. A second CI job starts the whole Compose stack and runs `tests/e2e_failover.py`, which kills Provider A, stops Redis, and checks failover and failback through the real Nginx.
 
 Run locally:
 
@@ -242,6 +248,7 @@ pytest -q
 │   ├── gunicorn.conf.py      # provider server settings
 │   ├── Dockerfile
 │   └── requirements.txt
+├── monitoring/               # Prometheus config, Grafana dashboard
 ├── dashboard/index.html      # React dashboard
 ├── loadtest/
 │   ├── run_loadtest.py       # steady traffic while Provider A is killed
@@ -249,7 +256,8 @@ pytest -q
 ├── tests/
 │   ├── test_sentinel.py      # routing, history and API tests
 │   ├── test_provider.py      # Redis-outage behaviour tests
-│   └── test_loadtest.py      # load test calculations
+│   ├── test_loadtest.py      # load test calculations
+│   └── e2e_failover.py       # failover test against the running stack
 ├── .github/workflows/ci.yml
 ├── docs/                     # screenshots
 ├── .env.example
@@ -265,10 +273,7 @@ pytest -q
 
 ## Roadmap
 
-- End-to-end failover test through Nginx
 - Explain the slow tail in the 400 req/s no-kill load test
-- Keep the status API working when Redis is down
-- Prometheus and Grafana metrics
 - Real Redis replication instead of simulated sync
 - Circuit breaker with gradual traffic return
 
