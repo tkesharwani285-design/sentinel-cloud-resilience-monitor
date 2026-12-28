@@ -66,6 +66,11 @@ def prom_value(query):
     return result[0]["value"][1] if result else None
 
 
+def replica(*args):
+    cmd = ["docker", "compose", "exec", "-T", "redis_replica", "redis-cli", *args]
+    return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+
+
 def compose(*args):
     subprocess.run(["docker", "compose", *args], check=True)
 
@@ -83,8 +88,12 @@ try:
     wait_for("Sentinel routes to B", lambda: active("b"))
     wait_for("Prometheus shows A down", lambda: prom_value('sentinel_provider_up{provider="a"}') == "0")
 
+    wait_for("replica has the kill flag", lambda: replica("get", "a:killed") == "1")
     compose("stop", "redis")
     try:
+        if replica("get", "a:killed") != "1":
+            sys.exit("FAIL replica lost the data when the primary stopped")
+        print("PASS replica still has the data with the primary stopped")
         work("b", "Redis stopped, A still killed")
         s = status()
         if not s or "stale_seconds" not in s:

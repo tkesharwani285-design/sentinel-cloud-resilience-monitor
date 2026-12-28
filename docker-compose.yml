@@ -3,6 +3,10 @@ services:
     image: redis:7-alpine
     command: redis-server --appendonly yes
     volumes: [redisdata:/data]
+  redis_replica:
+    image: redis:7-alpine
+    command: redis-server --replicaof redis 6379
+    depends_on: [redis]
   provider_a:
     build: ./services
     command: gunicorn -c gunicorn.conf.py provider:app

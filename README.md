@@ -209,9 +209,15 @@ Run these from the project root with the stack up and the dashboard in Simulatio
 
 The request metrics cover Sentinel's own test traffic (about 3 requests per second), not load-test traffic.
 
+## Redis replica and slow-request log
+
+`redis_replica` keeps a live copy of the Redis data. It is a copy only: nothing switches to it automatically, and both run on the same machine. The state sync shown on the dashboard is still simulated.
+
+Nginx logs only requests that take 1 s or more. View them with `docker compose logs gateway`.
+
 ## Known limitations
 
-- **Redis is a single instance.** While it is down, the dashboard shows the last known state marked as stale, other API calls return HTTP 503, history stops recording, and pressing Kill has no effect because the button also goes through Redis. A damaged append-only file once stopped Redis from starting until it was repaired with `redis-check-aof`.
+- **Redis has no automatic failover.** While it is down, the dashboard shows the last known state marked as stale, other API calls return HTTP 503, history stops recording, and pressing Kill has no effect because the button also goes through Redis. A damaged append-only file once stopped Redis from starting until it was repaired with `redis-check-aof`.
 - **Nginx is a single instance.**
 - **There is no third provider.** If Provider B does not answer within 2 s during a retry, the request fails.
 - **Nginx tries Provider A first on every request.** It does not remember that A is down. A killed or stopped A fails instantly, but an unreachable A costs up to 1 s (the connect timeout) per request before the retry on B.
@@ -274,7 +280,7 @@ pytest -q
 ## Roadmap
 
 - Explain the slow tail in the 400 req/s no-kill load test
-- Real Redis replication instead of simulated sync
+- Automatic failover to the Redis replica
 - Circuit breaker with gradual traffic return
 
 ## License
