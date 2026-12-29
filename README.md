@@ -22,7 +22,8 @@ _Dashboard after 20 scripted kill-switch tests. The red history bars and Nimbus'
 - **Redis-outage resilience:** providers keep serving traffic and keep the last known kill flag when Redis is down
 - **Recreated containers are picked up automatically:** Nginx re-resolves provider names every 2 s
 - **Load test script** that kills the primary provider under steady traffic ([results](#load-testing))
-- **Automated tests** and GitHub Actions CI
+- **Automated tests** and GitHub Actions CI, including an end-to-end failover test on the real stack
+- **Prometheus and Grafana monitoring**, and a Redis replica (a copy only)
 - **State-sync panel** showing a provider catching up after recovery (simulated, see below)
 
 ## Architecture
@@ -47,6 +48,8 @@ flowchart LR
 | `sentinel`                 | Python (Flask)           | Health checks every second, failover tracking, history, alerts, control API                                                                                                                                    |
 | `redis`                    | Redis 7                  | Kill flags, counters, history and event log (saved to a Docker volume)                                                                                                                                         |
 | Dashboard                  | React                    | Live view and control buttons                                                                                                                                                                                  |
+
+The Compose stack also runs `redis_replica` (a live copy of the Redis data), `prometheus` and `grafana` (see [Monitoring](#monitoring)).
 
 ## Run it
 
