@@ -189,7 +189,7 @@ Each of these runs recorded the expected 6 Sentinel routing changes (3 failovers
 | 400          | 383.7    | 24,000   | 100%    | 44 ms | 440 ms | 2,713 ms | 2,991 ms |
 | 600          | 599.1    | 36,000   | 100%    | 80 ms | 210 ms | 431 ms   | 930 ms   |
 
-No routing changes happened without kills. The 400 req/s test was then repeated three times: p99 was 2,697 ms, 3,758 ms and 170 ms, with 1,944, 2,213 and 0 requests over 1 s, and all 72,000 requests succeeded. Where slow requests appeared, they came in bursts at different times. The cause is not yet known. Tails also vary between runs: another 200 req/s run with kills had a p99 of 523 ms, with every request over 1 s in the first 3 s, before the first kill.
+No routing changes happened without kills. The 400 req/s test was then repeated three times: p99 was 2,697 ms, 3,758 ms and 170 ms, with 1,944, 2,213 and 0 requests over 1 s, and all 72,000 requests succeeded. Where slow requests appeared, they came in bursts at different times. Later runs did not explain it. With the load generator inside Docker, the tail remained (p99 3,267 ms). With 256 connections instead of 64, it got worse in the run inspected (p99 6,773 ms, 40 of 24,000 requests failed, slow requests in the last 10 s). Across three Windows runs, the load test counted 6,109 requests over 1 s but Nginx's slow log recorded 23. The cause is not yet known. Tails also vary between runs: another 200 req/s run with kills had a p99 of 523 ms, with every request over 1 s in the first 3 s, before the first kill.
 
 ### What load testing changed
 
