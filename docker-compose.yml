@@ -22,11 +22,15 @@ services:
     command: python sentinel.py
     environment:
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      BREAKER_FILE: /breaker/share
+    volumes: [breaker:/breaker]
     depends_on: [redis, provider_a, provider_b]
   gateway:
     image: nginx:1.27-alpine
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/breaker.js:/etc/nginx/breaker.js:ro
+      - breaker:/breaker:ro
       - ./dashboard:/usr/share/nginx/html:ro
     ports: ["8080:80"]
     depends_on: [sentinel, provider_a, provider_b]
@@ -46,3 +50,4 @@ services:
 
 volumes:
   redisdata:
+  breaker:

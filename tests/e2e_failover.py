@@ -66,6 +66,11 @@ def prom_value(query):
     return result[0]["value"][1] if result else None
 
 
+def share():
+    s = status()
+    return s["breaker"]["share_a"] if s and "stale_seconds" not in s else None
+
+
 def replica(*args):
     cmd = ["docker", "compose", "exec", "-T", "redis_replica", "redis-cli", *args]
     return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
@@ -76,6 +81,7 @@ def compose(*args):
 
 
 wait_for("stack is up and both providers are healthy", healthy, 90)
+wait_for("breaker is closed", lambda: share() == 100)
 if status()["mode"] != "sim":
     sys.exit("FAIL switch the dashboard to Simulation mode first")
 wait_for("Prometheus is scraping Sentinel", lambda: prom_value('sentinel_provider_up{provider="a"}') == "1", 90)
@@ -86,6 +92,7 @@ try:
     time.sleep(1)                      # providers poll the kill flag every 0.2 s
     work("b", "right after the kill")
     wait_for("Sentinel routes to B", lambda: active("b"))
+    wait_for("breaker is open", lambda: share() == 0)
     wait_for("Prometheus shows A down", lambda: prom_value('sentinel_provider_up{provider="a"}') == "0")
 
     wait_for("replica has the kill flag", lambda: replica("get", "a:killed") == "1")
@@ -105,6 +112,9 @@ try:
 
     call("/api/revive/a", "POST")
     wait_for("Sentinel fails back to A", lambda: active("a"))
+    wait_for("breaker lets part of the traffic back to A", lambda: share() in (10, 50))
+    wait_for("breaker is closed again", lambda: share() == 100)
+    time.sleep(2)                      # let Sentinel write the new share
     work("a", "after the restart")
     print("\nEnd-to-end failover test passed")
 finally:

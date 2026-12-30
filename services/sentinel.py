@@ -1,5 +1,6 @@
 """Sentinel: health-checks both providers, tracks failovers, simulated state sync, control API."""
 import os, time, json, csv, io, socket, ssl, threading, requests, redis
+import breaker
 from urllib.parse import urlparse
 from flask import Flask, Response, jsonify, request
 
@@ -184,6 +185,7 @@ def send_request():
     so requests land at random moments relative to health checks and routing changes."""
     R.incr("req")
     active0, epoch0 = R.get("active") or "a", R.get("epoch")
+    if BREAKER.share < 100: active0 = "b"   # B is serving on purpose, not as a rescue
     t0, ok, served, status = time.time(), False, None, 0
     try:
         x = requests.get("http://gateway/work", timeout=3)
@@ -225,11 +227,16 @@ def replicate(up):
         rep = int(R.get(f"rep:{k}") or 0)
         if up[k]: R.set(f"rep:{k}", min(seq, rep + SYNC_STEP))
 
+BREAKER = breaker.Breaker()
+BREAKER_FILE = os.environ.get("BREAKER_FILE")
+
 def loop():
     while True:
         try:
             up = {k: check(k) for k in P}
             route(up)
+            share = BREAKER.update(up["a"]) if mode() == "sim" else 100
+            if BREAKER_FILE: breaker.write(BREAKER_FILE, share)
             if mode() == "live": live_traffic(up)
             replicate(up)
         except redis.RedisError:
@@ -262,7 +269,7 @@ def read_status():
                   "sync": "stale" if not up else "syncing" if lag > 0 else "in sync",
                   "hist": [int(v) for v in reversed(R.lrange(f"hist:{k}", 0, 59))]}
     req, fail = int(R.get("req") or 0), int(R.get("fail") or 0)
-    return ({"mode": mode(), "active": R.get("active") or "a", "providers": out, "seq": seq,
+    return ({"mode": mode(), "breaker": {"state": BREAKER.state, "share_a": BREAKER.share}, "active": R.get("active") or "a", "providers": out, "seq": seq,
                     "metrics": {x: stat(x) for x in ("failover_ms", "mttd", "mttr")},
                     "req": req, "fail": fail, "failovers": int(R.get("failovers") or 0),
                     "success": round(100 * (req - fail) / req, 2) if req else 100,

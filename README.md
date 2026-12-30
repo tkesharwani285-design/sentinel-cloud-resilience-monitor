@@ -98,7 +98,7 @@ When you press **Kill**:
 
 1. The dashboard calls the Sentinel API, which sets a kill flag for that provider in Redis and records the time.
 2. Each provider refreshes its flags from Redis in a background thread every 0.2 s. A killed provider starts returning HTTP 503.
-3. Nginx tries Provider A first on every request and retries on Provider B if A errors, times out or returns 503, so users usually still get answers.
+3. Until the circuit breaker trips, Nginx tries Provider A first and retries on Provider B if A errors, times out or returns 503, so users usually still get answers.
 4. Sentinel's next health check fails. It marks the provider down, switches the active provider, logs the failover and sends a Discord alert if configured.
 5. After **Restart**, the next check succeeds, traffic fails back, and the provider catches up on writes.
 
@@ -212,6 +212,20 @@ Run these from the project root with the stack up and the dashboard in Simulatio
 
 The request metrics cover Sentinel's own test traffic (about 3 requests per second), not load-test traffic.
 
+## Circuit breaker
+
+Sentinel decides how much traffic Provider A gets and writes it to a file that a small script in Nginx (`nginx/breaker.js`) reads on every request, so no reload is needed.
+
+| State | A's share | Moves on when |
+|---|---|---|
+| closed | 100% | one health check fails |
+| open | 0% | 3 health checks pass in a row |
+| recovering | 10%, then 50% | 5 checks pass on each step; any failure opens it again |
+
+Nginx still retries on the other provider, so requests are covered before the breaker trips. It only protects Provider A, it is driven by one health check per second, and it is off in Live mode.
+
+The tables under Load testing were measured before the breaker was added. With the load test's default kill schedule, A rarely gets back to 100% before the next kill, so more requests now go to B.
+
 ## Redis replica and slow-request log
 
 `redis_replica` keeps a live copy of the Redis data. It is a copy only: nothing switches to it automatically, and both run on the same machine. The state sync shown on the dashboard is still simulated.
@@ -223,17 +237,18 @@ Nginx logs only requests that take 1 s or more. View them with `docker compose l
 - **Redis has no automatic failover.** While it is down, the dashboard shows the last known state marked as stale, other API calls return HTTP 503, history stops recording, and pressing Kill has no effect because the button also goes through Redis. A damaged append-only file once stopped Redis from starting until it was repaired with `redis-check-aof`.
 - **Nginx is a single instance.**
 - **There is no third provider.** If Provider B does not answer within 2 s during a retry, the request fails.
-- **Nginx tries Provider A first on every request.** It does not remember that A is down. A killed or stopped A fails instantly, but an unreachable A costs up to 1 s (the connect timeout) per request before the retry on B.
+- **The circuit breaker takes about a second to trip.** Until then Nginx still tries A first. A killed or stopped A fails instantly, but an unreachable A costs up to 1 s (the connect timeout) per request before the retry on B.
 - **State sync is simulated.** It is a counter that shows a provider catching up after recovery, not real database replication.
 - **Tracing covers Sentinel's own test traffic only.** It is about 3 requests per second in Simulation mode, so it is not a load test, and Live mode sends no requests through Nginx.
 - **Simulation mode providers are mock services,** and in Live mode the outages are still simulated.
 
 ## Tests and CI
 
-Twenty-nine pytest tests run on every push with GitHub Actions, which also checks the Compose file.
+Thirty-three pytest tests run on every push with GitHub Actions, which also checks the Compose file.
 
 - `tests/test_sentinel.py` (18): metrics output, failover and failback, total outage, failover timing, state sync, history maths, status API, CSV export, recovery-time measurement, the restart and reset endpoints, request classification, the switchover epoch and mid-switch request tracking.
 - `tests/test_provider.py` (7): the Redis-outage behaviour (flags are cached, requests are served in under 0.5 s with Redis down, a killed provider stays killed, a stale kill is cleared when Redis returns) and that only one flag-polling thread starts.
+- `tests/test_breaker.py` (4): tripping, stepped recovery and how the share is written.
 - `tests/test_loadtest.py` (4): the load test's percentile, outage-window, failure-splitting and achieved-rate calculations.
 
 They use a fake Redis, so they check logic only. A second CI job starts the whole Compose stack and runs `tests/e2e_failover.py`, which kills Provider A, stops Redis, and checks failover and failback through the real Nginx.
@@ -253,6 +268,7 @@ pytest -q
 ├── nginx/nginx.conf          # load balancer, per-request name resolution, dashboard hosting
 ├── services/
 │   ├── provider.py           # mock cloud provider
+│   ├── breaker.py            # circuit breaker for Provider A
 │   ├── sentinel.py           # monitor and API
 │   ├── gunicorn.conf.py      # provider server settings
 │   ├── Dockerfile
@@ -284,7 +300,6 @@ pytest -q
 
 - Explain the slow tail in the 400 req/s no-kill load test
 - Automatic failover to the Redis replica
-- Circuit breaker with gradual traffic return
 
 ## License
 
